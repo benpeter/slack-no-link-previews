@@ -1,0 +1,38 @@
+# slack-no-link-previews
+
+A Slack app that removes link previews from your own messages, both website previews and app cards such as GitHub's. Slack adds a preview a moment after you post, and the app removes it right after that. Other people's messages stay as they are.
+
+## How it works
+
+When Slack attaches a preview to a message from someone who installed the app, it sends the app a `message_changed` event. The app then calls `chat.update` with that person's token, the message's own blocks and an empty attachments list. That drops the preview without an "(edited)" label, the same result as clicking the x on the preview.
+
+The app leaves a message alone if it has files, forwards another message, or has no blocks (text-only messages posted through the API), because updating those could change more than the preview.
+
+It runs as a Cloudflare Worker. User tokens are stored in Workers KV, encrypted with AES-GCM.
+
+## Scopes
+
+User scopes only, no bot user:
+
+| Scope | Used for |
+| --- | --- |
+| `chat:write` | updating your own messages |
+| `channels:history`, `groups:history`, `im:history`, `mpim:history` | message events from public and private channels, DMs and group DMs |
+
+## Install
+
+Open <https://slack-no-link-previews.benpeter.workers.dev/> and click "Add to Slack". To stop it, remove the app's access in Slack.
+
+In an Enterprise Grid org, the app works in the workspace you installed it into, not in channels of other workspaces.
+
+## Run your own
+
+1. Create a Slack app from `manifest.json`, with your Worker's host in the redirect and request URLs. Leave out `event_subscriptions` at first: Slack checks the request URL straight away, and the Worker can only answer once it has the signing secret.
+2. Create a KV namespace with `npx wrangler kv namespace create TOKENS`, and put its id, your `account_id` and the app's client ID into `wrangler.jsonc`.
+3. Add these repository secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit), `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `TOKEN_KEY` (`openssl rand -base64 32`). Changing `TOKEN_KEY` later makes the stored tokens unreadable, so everyone has to install again.
+4. Push to `main`. The Deploy workflow runs the tests and deploys the Worker with those secrets.
+5. Add `event_subscriptions` to the app's manifest.
+
+## Development
+
+`npm test` runs the tests with `node --test`.

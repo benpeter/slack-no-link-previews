@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "slack-no-link-previews",
+  "main": "src/index.js",
+  "account_id": "fdff9098bf43cc29335eee17a740677c",
+  "compatibility_date": "2026-12-13",
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true }
+  },
+  "kv_namespaces": [
+    { "binding": "TOKENS", "id": "0cc854799f8645079c70bc9c7b6fceef" }
+  ],
+  "vars": {
+    "SLACK_CLIENT_ID": "6470950466.12894657044340"
+  }
+  // Secrets come from GitHub Actions secrets on deploy: SLACK_CLIENT_SECRET, SLACK_SIGNING_SECRET, TOKEN_KEY
+}

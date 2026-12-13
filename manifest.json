@@ -1,0 +1,35 @@
+{
+  "display_information": {
+    "name": "No Link Previews",
+    "description": "Removes link previews from your own messages",
+    "background_color": "#2c2d30"
+  },
+  "oauth_config": {
+    "redirect_urls": [
+      "https://slack-no-link-previews.benpeter.workers.dev/oauth/callback"
+    ],
+    "scopes": {
+      "user": [
+        "chat:write",
+        "channels:history",
+        "groups:history",
+        "im:history",
+        "mpim:history"
+      ]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "request_url": "https://slack-no-link-previews.benpeter.workers.dev/slack/events",
+      "user_events": [
+        "message.channels",
+        "message.groups",
+        "message.im",
+        "message.mpim"
+      ]
+    },
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": false,
+    "token_rotation_enabled": false
+  }
+}
