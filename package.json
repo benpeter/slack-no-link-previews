@@ -1,0 +1,14 @@
+{
+  "name": "slack-no-link-previews",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Slack app that removes link previews from your own messages",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  }
+}
