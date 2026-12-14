@@ -35,9 +35,26 @@ function mockFetch(t, responses = {}) {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     calls.push({ url: String(url), init });
-    return Response.json(responses[String(url)] ?? { ok: true });
+    const response = responses[String(url)];
+    return Response.json(typeof response === 'function' ? response(init) : response ?? { ok: true });
   });
   return calls;
+}
+
+const bearer = (init) => new Headers(init.headers).get('authorization');
+
+async function storeTokens(env, user, tokens) {
+  const sealed = {};
+  for (const [team, token] of Object.entries(tokens)) sealed[team] = await seal(key, token);
+  await env.TOKENS.put(`user:${user}`, JSON.stringify(sealed));
+}
+
+async function storedTokens(env, user) {
+  const raw = await env.TOKENS.get(`user:${user}`);
+  if (!raw) return null;
+  const tokens = {};
+  for (const [team, sealed] of Object.entries(JSON.parse(raw))) tokens[team] = await open(key, sealed);
+  return tokens;
 }
 
 const sign = (secret, ts, body) => `v0=${createHmac('sha256', secret).update(`v0:${ts}:${body}`).digest('hex')}`;
@@ -54,6 +71,8 @@ function slackRequest(body, secret = 'ssecret') {
 
 const previewEvent = {
   type: 'event_callback',
+  team_id: 'T1',
+  authorizations: [{ team_id: 'T1', user_id: 'U1', is_bot: false }],
   event: {
     type: 'message',
     subtype: 'message_changed',
@@ -79,19 +98,35 @@ test('rejects an event with a bad signature', async (t) => {
   assert.equal(calls.length, 0);
 });
 
-test('removes the preview from an installed user\'s message', async (t) => {
+test('removes the preview with the user\'s token for the workspace the event came from', async (t) => {
   const calls = mockFetch(t);
   const env = makeEnv();
-  await env.TOKENS.put('user:U1', await seal(key, 'xoxp-u1'));
+  await storeTokens(env, 'U1', { T1: 'xoxp-t1', T2: 'xoxp-t2' });
   const ctx = makeCtx();
-  const res = await worker.fetch(slackRequest(previewEvent), env, ctx);
+  const event = { ...previewEvent, team_id: 'T2', authorizations: [{ team_id: 'T2', user_id: 'U1', is_bot: false }] };
+  const res = await worker.fetch(slackRequest(event), env, ctx);
   await ctx.done();
   assert.equal(res.status, 200);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://slack.com/api/chat.update');
   assert.equal(calls[0].init.method, 'POST');
-  assert.equal(new Headers(calls[0].init.headers).get('authorization'), 'Bearer xoxp-u1');
+  assert.equal(bearer(calls[0].init), 'Bearer xoxp-t2');
   assert.deepEqual(JSON.parse(calls[0].init.body), { channel: 'C1', ts: '1.000100', blocks, attachments: [] });
+});
+
+test('tries the user\'s token for another workspace when the first cannot reach the channel', async (t) => {
+  const calls = mockFetch(t, {
+    'https://slack.com/api/chat.update': (init) => (bearer(init) === 'Bearer xoxp-t1' ? { ok: false, error: 'channel_not_found' } : { ok: true }),
+  });
+  const env = makeEnv();
+  await storeTokens(env, 'U1', { T1: 'xoxp-t1', T2: 'xoxp-t2' });
+  const ctx = makeCtx();
+  await worker.fetch(slackRequest(previewEvent), env, ctx);
+  await ctx.done();
+  assert.equal(calls.length, 2);
+  assert.equal(bearer(calls[0].init), 'Bearer xoxp-t1');
+  assert.equal(bearer(calls[1].init), 'Bearer xoxp-t2');
+  assert.deepEqual(await storedTokens(env, 'U1'), { T1: 'xoxp-t1', T2: 'xoxp-t2' });
 });
 
 test('does nothing for a user who has not installed the app', async (t) => {
@@ -106,11 +141,38 @@ test('does nothing for a user who has not installed the app', async (t) => {
 test('forgets a token that Slack reports as revoked', async (t) => {
   mockFetch(t, { 'https://slack.com/api/chat.update': { ok: false, error: 'token_revoked' } });
   const env = makeEnv();
-  await env.TOKENS.put('user:U1', await seal(key, 'xoxp-u1'));
+  await storeTokens(env, 'U1', { T1: 'xoxp-t1' });
   const ctx = makeCtx();
   await worker.fetch(slackRequest(previewEvent), env, ctx);
   await ctx.done();
   assert.equal(await env.TOKENS.get('user:U1'), null);
+});
+
+test('keeps the user\'s other tokens when one is revoked', async (t) => {
+  mockFetch(t, {
+    'https://slack.com/api/chat.update': (init) => (bearer(init) === 'Bearer xoxp-t1' ? { ok: false, error: 'token_revoked' } : { ok: true }),
+  });
+  const env = makeEnv();
+  await storeTokens(env, 'U1', { T1: 'xoxp-t1', T2: 'xoxp-t2' });
+  const ctx = makeCtx();
+  await worker.fetch(slackRequest(previewEvent), env, ctx);
+  await ctx.done();
+  assert.deepEqual(await storedTokens(env, 'U1'), { T2: 'xoxp-t2' });
+});
+
+test('forgets the tokens Slack lists in a tokens_revoked event for that workspace', async (t) => {
+  const calls = mockFetch(t);
+  const env = makeEnv();
+  await storeTokens(env, 'U1', { T1: 'xoxp-a', T2: 'xoxp-b' });
+  await storeTokens(env, 'U2', { T1: 'xoxp-c' });
+  const ctx = makeCtx();
+  const event = { type: 'event_callback', team_id: 'T1', event: { type: 'tokens_revoked', tokens: { oauth: ['U1', 'U2'], bot: [] } } };
+  const res = await worker.fetch(slackRequest(event), env, ctx);
+  await ctx.done();
+  assert.equal(res.status, 200);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await storedTokens(env, 'U1'), { T2: 'xoxp-b' });
+  assert.equal(await env.TOKENS.get('user:U2'), null);
 });
 
 test('install redirects to Slack asking only for the user scopes', async (t) => {
@@ -130,7 +192,7 @@ test('install redirects to Slack asking only for the user scopes', async (t) => 
   assert.equal(calls.length, 0);
 });
 
-test('the OAuth callback stores the user token sealed', async (t) => {
+test('the OAuth callback stores the user token sealed, for the workspace it was installed in', async (t) => {
   const calls = mockFetch(t, {
     'https://slack.com/api/oauth.v2.access': {
       ok: true,
@@ -142,6 +204,7 @@ test('the OAuth callback stores the user token sealed', async (t) => {
   const req = new Request('https://app.example/oauth/callback?code=c1&state=s1', { headers: { cookie: 'state=s1' } });
   const res = await worker.fetch(req, env, makeCtx());
   assert.equal(res.status, 200);
+  assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://slack.com/api/oauth.v2.access');
   assert.equal(new Headers(calls[0].init.headers).get('authorization'), `Basic ${btoa('cid:csecret')}`);
@@ -150,7 +213,23 @@ test('the OAuth callback stores the user token sealed', async (t) => {
   assert.equal(form.get('redirect_uri'), 'https://app.example/oauth/callback');
   const stored = await env.TOKENS.get('user:U1');
   assert.equal(stored.includes('xoxp-u1'), false);
-  assert.equal(await open(key, stored), 'xoxp-u1');
+  assert.deepEqual(await storedTokens(env, 'U1'), { T1: 'xoxp-u1' });
+});
+
+test('installing in a second workspace keeps the token for the first', async (t) => {
+  mockFetch(t, {
+    'https://slack.com/api/oauth.v2.access': {
+      ok: true,
+      team: { id: 'T2' },
+      authed_user: { id: 'U1', scope: 'chat:write', access_token: 'xoxp-t2', token_type: 'user' },
+    },
+  });
+  const env = makeEnv();
+  await storeTokens(env, 'U1', { T1: 'xoxp-t1' });
+  const req = new Request('https://app.example/oauth/callback?code=c1&state=s1', { headers: { cookie: 'state=s1' } });
+  const res = await worker.fetch(req, env, makeCtx());
+  assert.equal(res.status, 200);
+  assert.deepEqual(await storedTokens(env, 'U1'), { T1: 'xoxp-t1', T2: 'xoxp-t2' });
 });
 
 test('the OAuth callback rejects a state that does not match the cookie', async (t) => {
@@ -177,6 +256,7 @@ test('the home page links to the install flow', async (t) => {
   const res = await worker.fetch(new Request('https://app.example/'), makeEnv(), makeCtx());
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /text\/html/);
+  assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
   assert.match(await res.text(), /href="\/install"/);
 });
 
