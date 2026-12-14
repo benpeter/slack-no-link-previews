@@ -331,11 +331,10 @@ test('until the secrets are set, install and the OAuth callback lead to the setu
   assert.equal(env.TOKENS.data.size, 0);
 });
 
-test('before the signing secret is set, answers Slack\'s URL verification so the app can be created from the manifest', async (t) => {
+test('before the signing secret is set, rejects even a URL verification signed with an empty secret', async (t) => {
   const calls = mockFetch(t);
-  const res = await worker.fetch(unsignedRequest({ type: 'url_verification', challenge: 'abc' }), { TOKENS: fakeKv() }, makeCtx());
-  assert.equal(res.status, 200);
-  assert.equal(await res.text(), 'abc');
+  const res = await worker.fetch(slackRequest({ type: 'url_verification', challenge: 'abc' }, ''), { TOKENS: fakeKv() }, makeCtx());
+  assert.equal(res.status, 401);
   assert.equal(calls.length, 0);
 });
 
