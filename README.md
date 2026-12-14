@@ -33,11 +33,17 @@ If you don't want to trust the operator with that, run your own copy.
 
 ## Run your own
 
-1. Create a Slack app from `manifest.json`, with your Worker's host in the redirect and request URLs. Leave out `event_subscriptions` at first: Slack checks the request URL straight away, and the Worker can only answer once it has the signing secret.
-2. Create a KV namespace with `npx wrangler kv namespace create TOKENS`, and put its id, your `account_id` and the app's client ID into `wrangler.jsonc`.
-3. Add these repository secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit), `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `TOKEN_KEY` (`openssl rand -base64 32`). Changing `TOKEN_KEY` later makes the stored tokens unreadable, so everyone has to install again.
-4. Push to `main`. The Deploy workflow runs the tests and deploys the Worker with those secrets.
-5. Add `event_subscriptions` to the app's manifest.
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/benpeter/slack-no-link-previews)
+
+1. Click the button. Cloudflare copies this repo into your GitHub account, creates the KV namespace in your Cloudflare account and deploys the Worker. Every push to your copy deploys it again.
+2. Open your Worker's URL. Until the Worker has its secrets, that page takes you through the rest. It links to creating the Slack app from a manifest that already points at your Worker, lists the four secrets to add in the Cloudflare dashboard (the app's Client ID, Client Secret and Signing Secret, plus a random `TOKEN_KEY` it makes for you), and tells you to click Retry, then Save Changes, on the app's Event Subscriptions page.
+3. Once the secrets are set, the page shows "Add to Slack".
+
+Your copy is a separate Slack app, so workspace admins may have to approve it. To install it in other workspaces, turn on Public Distribution under Manage Distribution in the app's settings.
+
+### Deploying from GitHub Actions
+
+The Deploy workflow runs the tests on every push and pull request. It deploys only in a repo that has the repository variables `CLOUDFLARE_ACCOUNT_ID` and `SLACK_CLIENT_ID` and the secrets `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit), `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `TOKEN_KEY` (`openssl rand -base64 32`; if you change it later, everyone has to install again). `wrangler.jsonc` then needs the id of a KV namespace in that account. That's how <https://slack-no-link-previews.benpeter.workers.dev/> is deployed. Copies made with the button don't have those variables, so the deploy job doesn't run there and Cloudflare deploys them instead.
 
 ## Development
 
