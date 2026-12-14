@@ -12,7 +12,8 @@ export async function verifySignature(secret, timestamp, body, signature, now = 
   return crypto.subtle.verify('HMAC', key, mac, encoder.encode(`v0:${timestamp}:${body}`));
 }
 
-const isPreview = (attachment) => !attachment.is_share
+// Forwards (is_share) and cards for Slack message links (is_msg_unfurl) can't be passed back to chat.update.
+const isPreview = (attachment) => !attachment.is_share && !attachment.is_msg_unfurl
   && Boolean(attachment.from_url || attachment.app_unfurl_url || attachment.is_app_unfurl);
 
 export function previewCleanup(event) {

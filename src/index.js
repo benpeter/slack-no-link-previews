@@ -142,7 +142,7 @@ async function callback(request, env) {
 }
 
 const home = () => page(`<h1>No Link Previews</h1>
-<p>Removes link previews, both website previews and app cards such as GitHub's, from your own Slack messages as soon as Slack adds them. Other people's messages stay as they are.</p>
+<p>Removes link previews, both website previews and app cards such as GitHub's, from your own Slack messages as soon as Slack adds them. Cards for links to Slack messages stay, and so do other people's messages.</p>
 <p><a href="/install">Add to Slack</a></p>
 <p>Source, and how to run your own copy: <a href="https://github.com/benpeter/slack-no-link-previews">benpeter/slack-no-link-previews</a></p>`);
 

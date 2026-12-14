@@ -1,12 +1,12 @@
 # slack-no-link-previews
 
-A Slack app that removes link previews from your own messages, both website previews and app cards such as GitHub's. Slack adds a preview a moment after you post, and the app removes it right after that. Other people's messages stay as they are.
+A Slack app that removes link previews from your own messages, both website previews and app cards such as GitHub's. Slack adds a preview a moment after you post, and the app removes it right after that. Cards for links to Slack messages stay, and so do other people's messages.
 
 ## How it works
 
 When Slack attaches a preview to a message from someone who installed the app, it sends the app a `message_changed` event. The app then calls `chat.update` with that person's token, the message's own blocks and an empty attachments list. That drops the preview without an "(edited)" label, the same result as clicking the x on the preview.
 
-The app leaves a message alone if it has files, forwards another message, or has no blocks (text-only messages posted through the API), because updating those could change more than the preview. A forward is the one case where previews stay visible: `chat.update` rejects the forwarded message passed back as it was (`invalid_attachments`), and rebuilding it as a plain attachment loses the avatar, the formatting and the link to the original, and adds "(edited)". Remove those previews with the x in Slack, or post links in a separate message from the forward.
+The app leaves a message alone if it has files, forwards another message, links to a Slack message, or has no blocks (text-only messages posted through the API), because updating those could change more than the preview. With a forward or a Slack message card, other previews in that message stay too: `chat.update` rejects those cards passed back as they were (`invalid_attachments`), and rebuilding a forward as a plain attachment loses the avatar, the formatting and the link to the original, and adds "(edited)". Remove the other previews with the x in Slack, or post those links in a separate message.
 
 It runs as a Cloudflare Worker. Workers KV holds one record per user with a token for each workspace they installed the app in, each encrypted with AES-GCM. A user has the same ID in every workspace of an Enterprise Grid org, so the app tries the token for the workspace the event came from first and then the user's others. When Slack revokes a token, it sends a `tokens_revoked` event and the app deletes that token.
 
