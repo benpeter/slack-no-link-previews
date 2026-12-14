@@ -167,11 +167,11 @@ function setup(request, env) {
 <p>This Worker needs a Slack app and four secrets before people can install it.</p>
 <ol>
 <li><a href="${create.replaceAll('&', '&amp;')}">Create the Slack app</a>. Slack opens with a manifest that points at this Worker. Pick the workspace, then click Next and Create.</li>
-<li>Add these as secrets of this Worker, with the values from the app's Basic Information page: in the <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages">Cloudflare dashboard</a>, open the Worker, then Settings, Variables and Secrets, Add, type Secret.
+<li>Add these secrets to this Worker, using the values on the app's Basic Information page. In the <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages">Cloudflare dashboard</a>, open the Worker and go to Settings, Variables and Secrets, Add, type Secret.
 <ul>
 ${items.join('\n')}
 </ul></li>
-<li>On the app's Event Subscriptions page, click Retry next to the Request URL. Slack sends events only once it has checked that URL.</li>
+<li>On the app's Event Subscriptions page, click Retry next to the Request URL, then Save Changes. Slack sends events only after it has checked that URL.</li>
 <li>Reload this page. Once all four are set, it shows the link to add the app to Slack.</li>
 </ol>`);
 }
