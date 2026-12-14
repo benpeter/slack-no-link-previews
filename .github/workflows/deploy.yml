@@ -28,7 +28,8 @@ jobs:
 
   deploy:
     needs: test
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # Copies made with the deploy button have no CLOUDFLARE_ACCOUNT_ID variable; Workers Builds deploys them.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CLOUDFLARE_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -42,11 +43,15 @@ jobs:
       - uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          vars: |
+            SLACK_CLIENT_ID
           secrets: |
             SLACK_CLIENT_SECRET
             SLACK_SIGNING_SECRET
             TOKEN_KEY
         env:
+          SLACK_CLIENT_ID: ${{ vars.SLACK_CLIENT_ID }}
           SLACK_CLIENT_SECRET: ${{ secrets.SLACK_CLIENT_SECRET }}
           SLACK_SIGNING_SECRET: ${{ secrets.SLACK_SIGNING_SECRET }}
           TOKEN_KEY: ${{ secrets.TOKEN_KEY }}

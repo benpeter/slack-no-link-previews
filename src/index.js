@@ -1,8 +1,16 @@
 import { previewCleanup, verifySignature } from './slack.js';
 import { open, seal } from './tokens.js';
+import manifest from '../manifest.json' with { type: 'json' };
 
 export const USER_SCOPES = 'chat:write,channels:history,groups:history,im:history,mpim:history';
 const TOKEN_GONE = new Set(['token_revoked', 'invalid_auth', 'account_inactive', 'token_expired']);
+const SECRETS = {
+  SLACK_CLIENT_ID: 'Client ID',
+  SLACK_CLIENT_SECRET: 'Client Secret',
+  SLACK_SIGNING_SECRET: 'Signing Secret',
+  TOKEN_KEY: 'encryption key',
+};
+const configured = (env) => Object.keys(SECRETS).every((name) => env[name]);
 
 const log = (fields) => console.log(JSON.stringify(fields));
 
@@ -59,8 +67,16 @@ async function forget(team, users, env) {
   }
 }
 
+const challenge = (payload) => new Response(payload.challenge, { headers: { 'content-type': 'text/plain' } });
+
 async function events(request, env, ctx) {
   const body = await request.text();
+  if (!env.SLACK_SIGNING_SECRET) {
+    // Slack checks the request URL while it creates the app, before its signing secret can be set here.
+    let payload;
+    try { payload = JSON.parse(body); } catch { payload = null; }
+    return payload?.type === 'url_verification' ? challenge(payload) : new Response('Not set up', { status: 401 });
+  }
   const signed = await verifySignature(
     env.SLACK_SIGNING_SECRET,
     request.headers.get('x-slack-request-timestamp'),
@@ -69,9 +85,7 @@ async function events(request, env, ctx) {
   );
   if (!signed) return new Response('Invalid signature', { status: 401 });
   const payload = JSON.parse(body);
-  if (payload.type === 'url_verification') {
-    return new Response(payload.challenge, { headers: { 'content-type': 'text/plain' } });
-  }
+  if (payload.type === 'url_verification') return challenge(payload);
   if (payload.type === 'event_callback' && payload.event?.type === 'tokens_revoked') {
     ctx.waitUntil(forget(payload.team_id, payload.event.tokens?.oauth ?? [], env).catch((e) => log({ action: 'error', message: e.message })));
     return new Response(null, { status: 200 });
@@ -134,15 +148,48 @@ async function callback(request, env) {
 
 const home = () => page(`<h1>No Link Previews</h1>
 <p>Removes link previews, both website previews and app cards such as GitHub's, from your own Slack messages as soon as Slack adds them. Other people's messages stay as they are.</p>
-<p><a href="/install">Add to Slack</a></p>`);
+<p><a href="/install">Add to Slack</a></p>
+<p>Source, and how to run your own copy: <a href="https://github.com/benpeter/slack-no-link-previews">benpeter/slack-no-link-previews</a></p>`);
+
+function manifestFor(origin) {
+  const app = structuredClone(manifest);
+  app.oauth_config.redirect_urls = [`${origin}/oauth/callback`];
+  app.settings.event_subscriptions.request_url = `${origin}/slack/events`;
+  return app;
+}
+
+const newKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+
+function setup(request, env) {
+  const { origin } = new URL(request.url);
+  const create = `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifestFor(origin)))}`;
+  const items = Object.entries(SECRETS).map(([name, label]) => {
+    if (env[name]) return `<li><code>${name}</code>: ${label} ✓</li>`;
+    if (name === 'TOKEN_KEY') return `<li><code>${name}</code>: <code>${newKey()}</code>, a random key made for you. It encrypts the stored tokens; if you change it later, everyone has to install again.</li>`;
+    return `<li><code>${name}</code>: ${label}</li>`;
+  });
+  return page(`<h1>Set up No Link Previews</h1>
+<p>This Worker needs a Slack app and four secrets before people can install it.</p>
+<ol>
+<li><a href="${create.replaceAll('&', '&amp;')}">Create the Slack app</a>. Slack opens with a manifest that points at this Worker. Pick the workspace, then click Next and Create.</li>
+<li>Add these as secrets of this Worker, with the values from the app's Basic Information page: in the <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages">Cloudflare dashboard</a>, open the Worker, then Settings, Variables and Secrets, Add, type Secret.
+<ul>
+${items.join('\n')}
+</ul></li>
+<li>Reload this page. Once all four are set, it shows the link to add the app to Slack.</li>
+</ol>`);
+}
+
+const toSetup = () => new Response(null, { status: 302, headers: { location: '/' } });
 
 export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
     if (request.method === 'POST' && pathname === '/slack/events') return events(request, env, ctx);
-    if (request.method === 'GET' && pathname === '/install') return install(request, env);
-    if (request.method === 'GET' && pathname === '/oauth/callback') return callback(request, env);
-    if (request.method === 'GET' && pathname === '/') return home();
+    const ready = configured(env);
+    if (request.method === 'GET' && pathname === '/install') return ready ? install(request, env) : toSetup();
+    if (request.method === 'GET' && pathname === '/oauth/callback') return ready ? callback(request, env) : toSetup();
+    if (request.method === 'GET' && pathname === '/') return ready ? home() : setup(request, env);
     return new Response('Not found', { status: 404 });
   },
 };
