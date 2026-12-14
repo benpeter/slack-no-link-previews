@@ -9,28 +9,54 @@ const log = (fields) => console.log(JSON.stringify(fields));
 const page = (body, status = 200) => new Response(
   `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>No Link Previews</title>
 <body style="font:16px/1.5 system-ui,sans-serif;max-width:36rem;margin:3rem auto;padding:0 1rem">${body}</body>`,
-  { status, headers: { 'content-type': 'text/html; charset=utf-8' } },
+  { status, headers: { 'content-type': 'text/html; charset=utf-8', 'referrer-policy': 'no-referrer' } },
 );
 
-async function removePreview({ user, channel, ts, blocks }, env) {
-  const key = `user:${user}`;
-  const sealed = await env.TOKENS.get(key);
-  if (!sealed) return;
-  const res = await fetch('https://slack.com/api/chat.update', {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${await open(env.TOKEN_KEY, sealed)}`,
-      'content-type': 'application/json; charset=utf-8',
-    },
-    body: JSON.stringify({ channel, ts, blocks, attachments: [] }),
-  });
-  const result = await res.json();
-  if (result.ok) {
-    log({ action: 'removed', user, channel, ts });
-    return;
+async function readTokens(env, user) {
+  const stored = await env.TOKENS.get(`user:${user}`);
+  return stored ? JSON.parse(stored) : {};
+}
+
+async function writeTokens(env, user, tokens) {
+  if (Object.keys(tokens).length) await env.TOKENS.put(`user:${user}`, JSON.stringify(tokens));
+  else await env.TOKENS.delete(`user:${user}`);
+}
+
+async function removePreview({ user, channel, ts, blocks }, teams, env) {
+  const tokens = await readTokens(env, user);
+  const order = [...teams.filter((team) => tokens[team]), ...Object.keys(tokens).filter((team) => !teams.includes(team))];
+  let changed = false;
+  for (const team of order) {
+    const res = await fetch('https://slack.com/api/chat.update', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${await open(env.TOKEN_KEY, tokens[team])}`,
+        'content-type': 'application/json; charset=utf-8',
+      },
+      body: JSON.stringify({ channel, ts, blocks, attachments: [] }),
+    });
+    const result = await res.json();
+    if (result.ok) {
+      log({ action: 'removed', user, team, channel, ts });
+      break;
+    }
+    log({ action: 'failed', user, team, channel, ts, error: result.error });
+    if (TOKEN_GONE.has(result.error)) {
+      delete tokens[team];
+      changed = true;
+    }
   }
-  log({ action: 'failed', user, channel, ts, error: result.error });
-  if (TOKEN_GONE.has(result.error)) await env.TOKENS.delete(key);
+  if (changed) await writeTokens(env, user, tokens);
+}
+
+async function forget(team, users, env) {
+  for (const user of users) {
+    const tokens = await readTokens(env, user);
+    if (!tokens[team]) continue;
+    delete tokens[team];
+    await writeTokens(env, user, tokens);
+    log({ action: 'forgotten', user, team });
+  }
 }
 
 async function events(request, env, ctx) {
@@ -46,9 +72,14 @@ async function events(request, env, ctx) {
   if (payload.type === 'url_verification') {
     return new Response(payload.challenge, { headers: { 'content-type': 'text/plain' } });
   }
+  if (payload.type === 'event_callback' && payload.event?.type === 'tokens_revoked') {
+    ctx.waitUntil(forget(payload.team_id, payload.event.tokens?.oauth ?? [], env).catch((e) => log({ action: 'error', message: e.message })));
+    return new Response(null, { status: 200 });
+  }
   const update = payload.type === 'event_callback' ? previewCleanup(payload.event) : null;
   if (update) {
-    ctx.waitUntil(removePreview(update, env).catch((e) => log({ action: 'error', message: e.message })));
+    const teams = [...new Set([payload.team_id, ...(payload.authorizations ?? []).map((a) => a.team_id)])].filter(Boolean);
+    ctx.waitUntil(removePreview(update, teams, env).catch((e) => log({ action: 'error', message: e.message })));
   }
   return new Response(null, { status: 200 });
 }
@@ -89,12 +120,15 @@ async function callback(request, env) {
   });
   const data = await res.json();
   const user = data.authed_user;
-  if (!data.ok || user?.token_type !== 'user' || !user.access_token) {
+  const team = data.team?.id;
+  if (!data.ok || user?.token_type !== 'user' || !user.access_token || !team) {
     log({ action: 'install_failed', error: data.error });
     return page('<p>Slack did not finish the install. <a href="/install">Start again</a>.</p>', 400);
   }
-  await env.TOKENS.put(`user:${user.id}`, await seal(env.TOKEN_KEY, user.access_token));
-  log({ action: 'installed', user: user.id, team: data.team?.id });
+  const tokens = await readTokens(env, user.id);
+  tokens[team] = await seal(env.TOKEN_KEY, user.access_token);
+  await writeTokens(env, user.id, tokens);
+  log({ action: 'installed', user: user.id, team });
   return page('<h1>Done</h1><p>From now on, link previews on your messages are removed as soon as Slack adds them.</p>');
 }
 
