@@ -70,6 +70,18 @@ function slackRequest(body, secret = 'ssecret') {
   });
 }
 
+const unsignedRequest = (body) => new Request('https://app.example/slack/events', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+function setupLink(html) {
+  const href = html.match(/href="(https:\/\/api\.slack\.com\/apps\?[^"]*)"/)?.[1];
+  assert.ok(href, 'links to creating the Slack app');
+  return new URL(href.replaceAll('&amp;', '&'));
+}
+
 const previewEvent = {
   type: 'event_callback',
   team_id: 'T1',
@@ -273,18 +285,6 @@ test('unknown paths are not found', async (t) => {
   const res = await worker.fetch(new Request('https://app.example/nope'), makeEnv(), makeCtx());
   assert.equal(res.status, 404);
 });
-
-const unsignedRequest = (body) => new Request('https://app.example/slack/events', {
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify(body),
-});
-
-function setupLink(html) {
-  const href = html.match(/href="(https:\/\/api\.slack\.com\/apps\?[^"]*)"/)?.[1];
-  assert.ok(href, 'links to creating the Slack app');
-  return new URL(href.replaceAll('&amp;', '&'));
-}
 
 test('until the secrets are set, the home page links to creating the Slack app with this Worker\'s URLs', async (t) => {
   mockFetch(t);
