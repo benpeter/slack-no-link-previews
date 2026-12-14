@@ -7,6 +7,7 @@ const blocks = [{ type: 'rich_text', elements: [] }];
 const githubCard = { id: 1, app_unfurl_url: 'https://github.com/o/r/issues/1', is_app_unfurl: true };
 const webPreview = { id: 1, from_url: 'https://example.com/', original_url: 'https://example.com/', service_name: 'example.com' };
 const forward = { id: 1, from_url: 'https://x.slack.com/archives/C2/p1', is_share: true, text: 'forwarded' };
+const slackCard = { id: 1, from_url: 'https://x.slack.com/archives/C2/p1', original_url: 'https://x.slack.com/archives/C2/p1', is_msg_unfurl: true, footer: 'Slack Conversation' };
 
 const changed = (message) => ({
   type: 'message',
@@ -47,6 +48,11 @@ test('previewCleanup ignores a message without attachments', () => {
 test('previewCleanup leaves a forwarded message alone', () => {
   assert.equal(previewCleanup(changed({ attachments: [forward] })), null);
   assert.equal(previewCleanup(changed({ attachments: [webPreview, forward] })), null);
+});
+
+test('previewCleanup leaves a message with a card for a Slack message link alone', () => {
+  assert.equal(previewCleanup(changed({ attachments: [slackCard] })), null);
+  assert.equal(previewCleanup(changed({ attachments: [webPreview, slackCard] })), null);
 });
 
 test('previewCleanup leaves a message without blocks alone', () => {
