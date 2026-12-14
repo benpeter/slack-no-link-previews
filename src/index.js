@@ -67,16 +67,9 @@ async function forget(team, users, env) {
   }
 }
 
-const challenge = (payload) => new Response(payload.challenge, { headers: { 'content-type': 'text/plain' } });
-
 async function events(request, env, ctx) {
+  if (!env.SLACK_SIGNING_SECRET) return new Response('Not set up', { status: 401 });
   const body = await request.text();
-  if (!env.SLACK_SIGNING_SECRET) {
-    // Slack checks the request URL while it creates the app, before its signing secret can be set here.
-    let payload;
-    try { payload = JSON.parse(body); } catch { payload = null; }
-    return payload?.type === 'url_verification' ? challenge(payload) : new Response('Not set up', { status: 401 });
-  }
   const signed = await verifySignature(
     env.SLACK_SIGNING_SECRET,
     request.headers.get('x-slack-request-timestamp'),
@@ -85,7 +78,9 @@ async function events(request, env, ctx) {
   );
   if (!signed) return new Response('Invalid signature', { status: 401 });
   const payload = JSON.parse(body);
-  if (payload.type === 'url_verification') return challenge(payload);
+  if (payload.type === 'url_verification') {
+    return new Response(payload.challenge, { headers: { 'content-type': 'text/plain' } });
+  }
   if (payload.type === 'event_callback' && payload.event?.type === 'tokens_revoked') {
     ctx.waitUntil(forget(payload.team_id, payload.event.tokens?.oauth ?? [], env).catch((e) => log({ action: 'error', message: e.message })));
     return new Response(null, { status: 200 });
@@ -176,6 +171,7 @@ function setup(request, env) {
 <ul>
 ${items.join('\n')}
 </ul></li>
+<li>On the app's Event Subscriptions page, click Retry next to the Request URL. Slack sends events only once it has checked that URL.</li>
 <li>Reload this page. Once all four are set, it shows the link to add the app to Slack.</li>
 </ol>`);
 }
