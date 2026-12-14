@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from '../src/index.js';
 import { open, seal } from '../src/tokens.js';
+import manifest from '../manifest.json' with { type: 'json' };
 
 const key = Buffer.alloc(32, 7).toString('base64');
 const blocks = [{ type: 'rich_text', elements: [] }];
@@ -86,6 +87,13 @@ test('answers the Slack URL verification challenge', async (t) => {
   const res = await worker.fetch(slackRequest({ type: 'url_verification', challenge: 'abc' }), makeEnv(), makeCtx());
   assert.equal(res.status, 200);
   assert.equal(await res.text(), 'abc');
+  assert.equal(calls.length, 0);
+});
+
+test('once the signing secret is set, an unsigned URL verification is rejected', async (t) => {
+  const calls = mockFetch(t);
+  const res = await worker.fetch(slackRequest({ type: 'url_verification', challenge: 'abc' }, 'wrong'), makeEnv(), makeCtx());
+  assert.equal(res.status, 401);
   assert.equal(calls.length, 0);
 });
 
@@ -264,4 +272,78 @@ test('unknown paths are not found', async (t) => {
   mockFetch(t);
   const res = await worker.fetch(new Request('https://app.example/nope'), makeEnv(), makeCtx());
   assert.equal(res.status, 404);
+});
+
+const unsignedRequest = (body) => new Request('https://app.example/slack/events', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+function setupLink(html) {
+  const href = html.match(/href="(https:\/\/api\.slack\.com\/apps\?[^"]*)"/)?.[1];
+  assert.ok(href, 'links to creating the Slack app');
+  return new URL(href.replaceAll('&amp;', '&'));
+}
+
+test('until the secrets are set, the home page links to creating the Slack app with this Worker\'s URLs', async (t) => {
+  mockFetch(t);
+  const res = await worker.fetch(new Request('https://my-copy.example.workers.dev/'), { TOKENS: fakeKv() }, makeCtx());
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+  const html = await res.text();
+  assert.doesNotMatch(html, /href="\/install"/);
+  const link = setupLink(html);
+  assert.equal(link.searchParams.get('new_app'), '1');
+  const expected = structuredClone(manifest);
+  expected.oauth_config.redirect_urls = ['https://my-copy.example.workers.dev/oauth/callback'];
+  expected.settings.event_subscriptions.request_url = 'https://my-copy.example.workers.dev/slack/events';
+  assert.deepEqual(JSON.parse(link.searchParams.get('manifest_json')), expected);
+});
+
+test('the setup page marks the secrets already set and offers a fresh TOKEN_KEY', async (t) => {
+  mockFetch(t);
+  const env = { SLACK_CLIENT_ID: 'cid', SLACK_SIGNING_SECRET: 'ssecret', TOKENS: fakeKv() };
+  const first = await (await worker.fetch(new Request('https://app.example/'), env, makeCtx())).text();
+  const second = await (await worker.fetch(new Request('https://app.example/'), env, makeCtx())).text();
+  assert.match(first, /<code>SLACK_CLIENT_ID<\/code>[^<]*✓/);
+  assert.match(first, /<code>SLACK_SIGNING_SECRET<\/code>[^<]*✓/);
+  assert.doesNotMatch(first, /<code>SLACK_CLIENT_SECRET<\/code>[^<]*✓/);
+  assert.doesNotMatch(first, /<code>TOKEN_KEY<\/code>[^<]*✓/);
+  const key1 = first.match(/<code>([A-Za-z0-9+/]{43}=)<\/code>/)?.[1];
+  const key2 = second.match(/<code>([A-Za-z0-9+/]{43}=)<\/code>/)?.[1];
+  assert.equal(Buffer.from(key1, 'base64').length, 32);
+  assert.notEqual(key1, key2);
+});
+
+test('until the secrets are set, install and the OAuth callback lead to the setup page', async (t) => {
+  const calls = mockFetch(t);
+  const env = makeEnv();
+  delete env.TOKEN_KEY;
+  const install = await worker.fetch(new Request('https://app.example/install'), env, makeCtx());
+  assert.equal(install.status, 302);
+  assert.equal(install.headers.get('location'), '/');
+  const req = new Request('https://app.example/oauth/callback?code=c1&state=s1', { headers: { cookie: 'state=s1' } });
+  const callback = await worker.fetch(req, env, makeCtx());
+  assert.equal(callback.status, 302);
+  assert.equal(callback.headers.get('location'), '/');
+  assert.equal(calls.length, 0);
+  assert.equal(env.TOKENS.data.size, 0);
+});
+
+test('before the signing secret is set, answers Slack\'s URL verification so the app can be created from the manifest', async (t) => {
+  const calls = mockFetch(t);
+  const res = await worker.fetch(unsignedRequest({ type: 'url_verification', challenge: 'abc' }), { TOKENS: fakeKv() }, makeCtx());
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), 'abc');
+  assert.equal(calls.length, 0);
+});
+
+test('before the signing secret is set, ignores every other event', async (t) => {
+  const calls = mockFetch(t);
+  const ctx = makeCtx();
+  const res = await worker.fetch(unsignedRequest(previewEvent), { TOKENS: fakeKv() }, ctx);
+  await ctx.done();
+  assert.equal(res.status, 401);
+  assert.equal(calls.length, 0);
 });
